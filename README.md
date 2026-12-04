@@ -94,14 +94,6 @@ From direct DFT to esp-dsp float FFT, the time dropped by a factor of about 6,60
 The 16-bit fixed-point FFT is slower *and* less accurate than the float one, because esp-dsp halves the data
 at each of its 16 stages (forward + inverse), so outputs end up quantized to multiples of 128.
 
-### Accuracy (PC check against the MATLAB reference)
-
-| Implementation | Max error vs MATLAB | Max error vs C convolution |
-|---|---|---|
-| Convolution (all three Arduino versions) | 3 LSB | — |
-| Float FFT versions (steps 1–3, v1–v4, esp-dsp fc32, v5/v6 fixed) | 2–3 LSB | 1 LSB |
-| esp-dsp sc16 fixed point (v2) | 213 LSB | 214 LSB |
-
 Details for each folder are in its README.
 
 ## Repository layout
@@ -119,7 +111,7 @@ Details for each folder are in its README.
 
 Notes:
 - `fft_steps/3_radix2_full_cosf.c` and `esp-idf/float_fft_espdsp_fc32.c` were rebuilt from the report
-  because the original files were lost. Both match the reference on the PC; their board times are the report's figures.
+  because the original files were lost. Their times are the report's figures.
 - `float_fft_v5.c` and `float_fft_v6.c` are kept as the originals. They wrap on int16 overflow (12 samples);
   `*_fixed.c` versions saturate instead. See [esp-idf/README.md](esp-idf/README.md).
 

@@ -34,14 +34,10 @@ The ESP8266 has no hardware floating-point unit. That's why both float FFT versi
 | [fir_circular](fir_circular/fir_circular.ino) | Circular buffer (no shifting loop) | 128 | 28,814 µs |
 | [fir_circular_symmetry](fir_circular_symmetry/fir_circular_symmetry.ino) | Circular buffer + coefficient symmetry | 64 | 21,254 µs |
 
-Run on a PC with the same input, all three give the same output, within 3 LSB of the MATLAB reference
-`output_q15_1500Hz.txt` (average error 0.915 LSB).
-
 ## Fix in `fir_circular_symmetry`
 In the original version, `index2 = head + 1` was not wrapped. When `head == 127`,
 the first loop pass read `x[128]`, one element past the end of the buffer.
 Whatever sat in memory after `x[]` was then treated as a sample, once every 128 samples.
-In a PC test with non-zero data after the buffer, this caused errors of up to 3140 LSB.
 The sketch now wraps `index2` to 0 before the loop. The sum `x[index1] + x[index2]`
 is also cast to `int32_t`, so it can't overflow on 16-bit-`int` boards such as AVR.
 The 21,254 µs figure was measured before this fix. The fix adds one compare per sample,

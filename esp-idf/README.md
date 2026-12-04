@@ -4,9 +4,7 @@
 
 [float_fft_espdsp_fc32.c](float_fft_espdsp_fc32.c) is **reconstructed**, because the original file was not available.
 It follows the structure of `fixed_point_sc16_v2.c` (same blocks, same conjugate-trick inverse FFT),
-but uses esp-dsp's float FFT (`dsps_fft2r_fc32` + `dsps_bit_rev_fc32`), so no scaling is needed.
-On the PC (bit-exact copy of the esp-dsp ANSI float FFT) it gives max 2 / avg 0.82 LSB vs MATLAB,
-and **max 1** vs C convolution, the same as the report's Figure 4. Measure it on the board before quoting a time.
+but uses esp-dsp's float FFT (`dsps_fft2r_fc32` + `dsps_bit_rev_fc32`), so no scaling is needed. Measure it on the board before quoting a time.
 
 ## Float FFT: hardware and memory optimization steps
 
@@ -27,14 +25,6 @@ All values were filled from that project's `main/hello_world_main.c`.
 Report timings for this stage: precomputed twiddles 13,852 µs → bit shifting 10,412 µs → IRAM 10,222 µs
 → flash settings 10,196 µs → 240 MHz CPU **6,794 µs**.
 
-### PC check (1500 Hz input, 1043 samples)
-
-| Version | vs MATLAB | vs C direct convolution |
-|---|---|---|
-| v1, v2 | max 2, avg 0.82 LSB | max 1, avg 0.49 LSB |
-| v3, v4 | max 3, avg 0.53 LSB | max 1, avg 0.49 LSB |
-| v5, v6 | **max 65535**, avg 755 LSB | **max 65535** |
-
 ### Bug in v5 and v6: overflow wraps instead of saturating
 The correctly filtered signal goes slightly past the int16 range in 12 samples
 (passband ripple with a full-scale input). The C convolution and v1–v4 clip these samples to ±32767/−32768.
@@ -54,19 +44,15 @@ outputBlock[i] = (int16_t)y;
   so v6 does extra work for the same result.
 - **Race at start-up.** Both tasks start at the same time on different cores, with nothing making the
   consumer wait for H. The first block(s) can be filtered with an H that is all zero or half computed.
-  (The PC check ran the producer first, so it does not show this.)
 - **Timing prints 0.** `totalBlockTimeUs` is never updated, because there are no `esp_timer_get_time()` calls.
 - **Stack.** A 4096-byte stack holds a 2 KB `fft_block_t` local plus `printf`, which is close to the limit.
 
-With real threads on the PC, the original v6 filtered the whole first block wrongly in 3 of 5 runs
-(136 wrong samples starting at n = 2) because H was not ready yet. The other 2 runs had only the 12 wrapped samples.
-
 ### Fixed versions
 
-| File | Fixes | PC check |
-|---|---|---|
-| [float_fft_v5_fixed.c](float_fft_v5_fixed.c) | Output saturated to int16 (in the output copy, after `tEnd`, so the timed part is unchanged) | vs MATLAB max 3, avg 0.92 · vs C convolution max 1, avg 0.008 |
-| [float_fft_v6_fixed.c](float_fft_v6_fixed.c) | Real two-core pipeline, see below | same as v5 fixed, identical in 3 threaded runs |
+| File | Fixes |
+|---|---|
+| [float_fft_v5_fixed.c](float_fft_v5_fixed.c) | Output saturated to int16 (in the output copy, after `tEnd`, so the timed part is unchanged) |
+| [float_fft_v6_fixed.c](float_fft_v6_fixed.c) | Real two-core pipeline, see below |
 
 `float_fft_v6_fixed.c` keeps the producer/consumer design of v6:
 - **Core 0, producer:** computes H first, then for every block loads the input, runs the FFT (`dft_task`),
@@ -103,20 +89,9 @@ The esp-dsp sc16 FFT halves the data at each of its 8 stages (×1/256 per transf
 For v2: (x/4)·(8B) / 256 (forward) / 256 (filter FFT) / 2⁷ (multiply) / 256 (inverse) · 256 · 2⁷
 = x·B / 32768, which is unity gain. v1 works out the same way.
 
-## PC check (bit-exact emulation of the esp-dsp ANSI FFT, 1500 Hz input)
-
-| Version | vs MATLAB | vs C direct convolution | SNR |
-|---|---|---|---|
-| v1 | max 209, avg 49.2 LSB | max 208, avg 49.5 LSB | 51.1 dB |
-| v2 | max **213**, avg 46.5 LSB | max 214, avg 46.8 LSB | 51.6 dB |
-
-The v2 max error of 213 LSB is the same figure as the report's Figure 5.
-(The ESP32 build uses the `ae32` assembly version of the FFT, while this check used the ANSI version.)
-
-## Why the error is about 200 LSB
+## Why the error is about 200 LSB (report: max error 213)
 1. **Output resolution.** After the inverse FFT the signal sits at y/128 in an int16, and
    the final `<< 7` restores the gain. So every output is a multiple of 128 LSB.
-   On the PC, 1028 of 1043 samples were exact multiples of 128, and the other 15 were clipped at 32767.
    Rounding alone gives up to ±64 LSB.
 2. **Rounding at every stage.** 8 stages forward + 8 stages inverse, each rounding after the halving,
    on top of the `>> 2` on the input.

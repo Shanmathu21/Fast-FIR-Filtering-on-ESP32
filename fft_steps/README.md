@@ -16,19 +16,9 @@ Step 2 is about 2.5× faster than step 1 rather than the ideal 2×. Each half-si
 costs a quarter as much (128² vs 256² terms), but the code still evaluates
 `cos`/`sin` for every term, and that dominates.
 
-## PC verification (1500 Hz input, 1043 samples)
-
-| Version | vs MATLAB `output_q15` | vs C direct convolution `output_C` |
-|---|---|---|
-| Step 1, direct DFT | max 2, avg 0.82 LSB | max 1, avg 0.49 LSB |
-| Step 2, radix-2 one stage | max 2, avg 0.84 LSB | max 1, avg 0.49 LSB |
-| Step 3, full radix-2 (reconstructed) | max 2, avg 0.82 LSB | max 1, avg 0.49 LSB |
-| (reference) C direct convolution | max 3, avg 0.92 LSB | — |
-
 Step 3 was rebuilt because the original file was missing. Its forward FFT is PDF Listing 4 as printed
 (`pow(2, i+1)`, `cosf`/`sinf` per butterfly). Its IFFT is the `pc_reference/esp32_overlap_save.c` IFFT with the table lookup replaced
 by `cosf`/`sinf`, so both transforms behave like the original step.
 
-Steps 1 and 2 are both numerically correct. Steps 1 and 2 differ from each other by at most 1 LSB.
 The step-2 file is saved as given, so its sample `printf` is commented out
 and it prints only the timing.
