@@ -104,7 +104,7 @@ Details for each folder are in its README.
 | [figures/](figures/) | Plots produced by `filter_visualize.m` |
 | [test_vectors/](test_vectors/) | Q15 input sines (100 Hz–10 kHz), MATLAB outputs (`output_q15_*`) and C convolution outputs (`output_C_*`) |
 | [pc_reference/](pc_reference/) | PC C code: direct convolution and overlap-save FFT with a precomputed twiddle table |
-| [arduino/](arduino/) | Time-domain and arduinoFFT / fix_fft sketches |
+| [arduino/](arduino/) | Time-domain convolution and arduinoFFT sketches |
 | [fft_steps/](fft_steps/) | FFT optimization steps 1–3 (PC versions) |
 | [esp-idf/](esp-idf/) | ESP-IDF versions: float FFT v1–v6 (v6 = dual-core FreeRTOS pipeline), esp-dsp float and fixed point |
 | [docs/](docs/) | Design proposal and optimization report (PDF) |
@@ -118,4 +118,4 @@ Notes:
 - **PC C code:** `gcc -O2 file.c -o prog -lm`, then compare the printed samples with `test_vectors/output_q15_1500Hz.txt`.
 - **ESP-IDF:** copy a file from `esp-idf/` over `main/hello_world_main.c` of an ESP-IDF project
   (the esp-dsp versions need the `espressif/esp-dsp` component). Use 240 MHz CPU and 80 MHz flash for the report timings.
-- **Arduino:** open the sketch folder in the Arduino IDE (`arduinoFFT` / `fix_fft` libraries where needed).
+- **Arduino:** open the sketch folder in the Arduino IDE (the FFT sketches need the `arduinoFFT` library).
