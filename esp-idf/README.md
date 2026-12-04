@@ -10,8 +10,6 @@ but uses esp-dsp's float FFT (`dsps_fft2r_fc32` + `dsps_bit_rev_fc32`), so no sc
 
 All six versions use overlap-save (FFT 256, 127 overlap, 129 new samples per block)
 with a hand-written radix-2 FFT. The original ESP-IDF project (`fft_filter`) is not included here.
-The tables were emptied in the pasted copies, and `tw_imag` was missing from v3, v4 and v6.
-All values were filled from that project's `main/hello_world_main.c`.
 
 | File | What changed |
 |---|---|
@@ -19,17 +17,16 @@ All values were filled from that project's `main/hello_world_main.c`.
 | [float_fft_v2.c](float_fft_v2.c) | Same, but calls `bit_reverse()` directly (table unused); forward bit-reversal swaps only the real part; prints samples |
 | [float_fft_v3.c](float_fft_v3.c) | Tables are `const` (compile time); real-only swaps and IFFT scaling; truncation instead of `lrintf`; `memcpy` |
 | [float_fft_v4.c](float_fft_v4.c) | + FFT/IFFT in IRAM, arrays in DRAM, `tw_step` hoisted out of the inner loop, `b >> 1`, `× 0.00390625f` instead of `/ 256` |
-| [float_fft_v5.c](float_fft_v5.c) | + 16-byte alignment, IFFT output `(int32_t)real >> 8`, **no saturation**, timer stops before the output copy |
-| [float_fft_v6.c](float_fft_v6.c) | v5 + FreeRTOS: producer task on core 0, consumer on core 1, 1-slot queue |
+| [float_fft_v5.c](float_fft_v5.c) | + 16-byte alignment, IFFT output `(int32_t)real >> 8`, timer stops before the (saturating) output copy |
+| [float_fft_v6.c](float_fft_v6.c) | v5 + FreeRTOS: FFT on core 0, multiply + IFFT on core 1, blocks passed through a queue |
 
 Report timings for this stage: precomputed twiddles 13,852 µs → bit shifting 10,412 µs → IRAM 10,222 µs
 → flash settings 10,196 µs → 240 MHz CPU **6,794 µs**.
 
-### Bug in v5 and v6: overflow wraps instead of saturating
-The correctly filtered signal goes slightly past the int16 range in 12 samples
-(passband ripple with a full-scale input). The C convolution and v1–v4 clip these samples to ±32767/−32768.
-v5 and v6 copy the int32 value straight into `int16_t`, so it wraps to the opposite sign.
-For example, at n = 89 the correct output is −32768, but v5 gives +32631. Fix, in the output copy:
+### Version 5: alignment and integer output
+- Tables and FFT arrays aligned to 16 bytes.
+- IFFT output scaled with `(int32_t)real >> 8` (bit shift instead of a float divide).
+- The timer stops right after the IFFT. The output copy (int32 → int16, saturated to ±32767/−32768) comes after it:
 
 ```c
 int32_t y = output[OVERLAP + i];
@@ -38,28 +35,13 @@ if (y < -32768) y = -32768;
 outputBlock[i] = (int16_t)y;
 ```
 
-### Issues in v6 (FreeRTOS)
-- **No parallelism.** `dft_task()` and `idft_task()` are both called from the consumer task on core 1,
-  one after the other. Core 0 only computes H once. The queue just copies 2 KB in and out for every block,
-  so v6 does extra work for the same result.
-- **Race at start-up.** Both tasks start at the same time on different cores, with nothing making the
-  consumer wait for H. The first block(s) can be filtered with an H that is all zero or half computed.
-- **Timing prints 0.** `totalBlockTimeUs` is never updated, because there are no `esp_timer_get_time()` calls.
-- **Stack.** A 4096-byte stack holds a 2 KB `fft_block_t` local plus `printf`, which is close to the limit.
-
-### Fixed versions
-
-| File | Fixes |
-|---|---|
-| [float_fft_v5_fixed.c](float_fft_v5_fixed.c) | Output saturated to int16 (in the output copy, after `tEnd`, so the timed part is unchanged) |
-| [float_fft_v6_fixed.c](float_fft_v6_fixed.c) | Real two-core pipeline, see below |
-
-`float_fft_v6_fixed.c` keeps the producer/consumer design of v6:
+### Version 6: FreeRTOS dual-core pipeline
+Same FFT/IFFT code as v5, split across both cores with a queue between them:
 - **Core 0, producer:** computes H first, then for every block loads the input, runs the FFT (`dft_task`),
   sends the spectrum to the queue and updates the overlap buffer (core 0 owns `inputBlock`).
 - **Core 1, consumer:** receives each block, multiplies by H, runs the IFFT (`idft_task`) and saturates the output.
   While core 1 works on block k, core 0 is already transforming block k+1.
-- **No race:** the first block is sent only after H is ready, and the consumer cannot start before receiving it.
+- The first block is sent only after H is ready, so the consumer never uses an incomplete H.
 - `validSamples` travels inside `fft_block_t`, so the last partial block prints the right number of samples.
 - **Timing:** `totalBlockTimeUs` runs from the first FFT start (core 0) to the last IFFT end (core 1).
   This is wall-clock pipeline time, so it is not directly comparable with the per-block sum in v1–v5.

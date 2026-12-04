@@ -86,7 +86,7 @@ The ESP8266 has no FPU, so the float FFT is about 10× slower than convolution t
 | Full radix-2, `cosf`/`sinf` in the loop | [fft_steps/3_radix2_full_cosf.c](fft_steps/3_radix2_full_cosf.c) | 134,630 µs |
 | Precomputed twiddle table | [pc_reference/esp32_overlap_save.c](pc_reference/esp32_overlap_save.c) | 13,852 µs |
 | + bit shifting, IRAM, flash settings | [esp-idf/float_fft_v3–v5](esp-idf/) | 10,412 → 10,222 → 10,196 µs |
-| + 240 MHz CPU | [esp-idf/float_fft_v5.c](esp-idf/float_fft_v5.c) (saturating version: `float_fft_v5_fixed.c`) | **6,794 µs** |
+| + 240 MHz CPU | [esp-idf/float_fft_v5.c](esp-idf/float_fft_v5.c) | **6,794 µs** |
 | esp-dsp float FFT (`dsps_fft2r_fc32`) | [esp-idf/float_fft_espdsp_fc32.c](esp-idf/float_fft_espdsp_fc32.c) | **6,436 µs**, max error 1 LSB |
 | esp-dsp 16-bit fixed-point FFT (`dsps_fft2r_sc16`) | [esp-idf/fixed_point_sc16_v2.c](esp-idf/fixed_point_sc16_v2.c) | 7,880 µs, max error 213 LSB |
 
@@ -106,15 +106,12 @@ Details for each folder are in its README.
 | [pc_reference/](pc_reference/) | PC C code: direct convolution and overlap-save FFT with a precomputed twiddle table |
 | [arduino/](arduino/) | Time-domain and arduinoFFT / fix_fft sketches |
 | [fft_steps/](fft_steps/) | FFT optimization steps 1–3 (PC versions) |
-| [esp-idf/](esp-idf/) | ESP-IDF versions: float FFT v1–v6, fixed versions, esp-dsp float and fixed point |
+| [esp-idf/](esp-idf/) | ESP-IDF versions: float FFT v1–v6 (v6 = dual-core FreeRTOS pipeline), esp-dsp float and fixed point |
 | [docs/](docs/) | Design proposal and optimization report (PDF) |
 
 Notes:
 - `fft_steps/3_radix2_full_cosf.c` and `esp-idf/float_fft_espdsp_fc32.c` were rebuilt from the report
   because the original files were lost. Their times are the report's figures.
-- `float_fft_v5.c` and `float_fft_v6.c` are kept as the originals. They wrap on int16 overflow (12 samples);
-  `*_fixed.c` versions saturate instead. See [esp-idf/README.md](esp-idf/README.md).
-
 ## How to run
 - **MATLAB:** run `matlab/filter_visualize.m`; figures are written to `figures/`.
   Run `input_ref.m` and `analysis.m` from inside `test_vectors/` (they read and write files in the current folder).

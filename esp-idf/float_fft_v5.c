@@ -3,8 +3,8 @@
  * Changes from version 4:
  * - tables and FFT arrays aligned to 16 bytes
  * - IFFT output: (int32_t)real[i] >> 8 into an int32 array (bit shift instead of float scaling)
- * - sat16_round() removed: no saturation, the int32 value is copied straight into int16
- * - timer stops right after the IFFT (the output copy is not timed)
+ * - timer stops right after the IFFT; the output copy (int32 -> int16 with saturation)
+ *   is done after tEnd, so it is not timed
  * Note: the pasted copy had tw_imag missing and the tables emptied. The table values
  * were filled from `main/hello_world_main.c` of the ESP-IDF project.
  * Commented-out helper functions (prepare_twiddles, bit_reverse, prepare_bitrev) removed.
@@ -349,7 +349,10 @@ static void process_fft_block(int validSamplesToPrint)
     int64_t tEnd = esp_timer_get_time();
     totalBlockTimeUs += (tEnd - tStart);
     for (int i = 0; i < BLOCK_SIZE; i++) {
-        outputBlock[i] = (output[OVERLAP + i] );
+        int32_t y = output[OVERLAP + i];      // saturate to int16
+        if (y > 32767)  y = 32767;
+        if (y < -32768) y = -32768;
+        outputBlock[i] = (int16_t)y;
     }
 
 

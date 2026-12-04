@@ -1,17 +1,17 @@
 /*
- * Float FFT FIR filtering on ESP32 (ESP-IDF), version 6: FreeRTOS dual-core attempt
- * FFT / IFFT code is identical to version 5. New:
- * - fft_producer_task pinned to core 0, mul_ifft_consumer_task pinned to core 1
- * - each block's spectrum is passed through a 1-slot queue (fft_block_t, 2 KB)
- * Known issues (see esp-idf/README.md):
- * - the producer task only computes H; dft_task() and idft_task() both run on core 1,
- *   one after the other, so no work actually runs in parallel
- * - no synchronisation: core 1 can start filtering before core 0 has finished H
- * - totalBlockTimeUs is never updated (no esp_timer calls), so it prints 0
- * - fft_block_t (2 KB) on a 4096-byte task stack, plus printf
- * Note: tw_imag was missing in the pasted copy and the tables were emptied. The table values
- * were filled from `main/hello_world_main.c` of the ESP-IDF project.
- * Commented-out helper functions removed.
+ * Float FFT FIR filtering on ESP32 (ESP-IDF), version 6 (FreeRTOS dual-core pipeline)
+ * Version 5 FFT / IFFT code split over the two cores, blocks passed through a queue:
+ *  - Producer (core 0): computes H, then for every block runs the FFT (dft_task)
+ *    and updates the overlap buffer (it owns inputBlock).
+ *  - Consumer (core 1): multiply by H + IFFT (idft_task) + int16 saturation.
+ *    While core 1 handles block k, core 0 is already transforming block k+1.
+ *  - The first block is sent only after H is ready, so the consumer never uses a partial H.
+ *  - validSamples travels with each block, so the last partial block prints correctly.
+ *  - Timing: totalBlockTimeUs = first FFT start (core 0) -> last IFFT end (core 1).
+ *  - Task stacks are 8192 bytes (fft_block_t is 2 KB, plus printf).
+ * Set PRINT_OUTPUT to 1 to print the samples (printing over UART slows the pipeline,
+ * so keep it 0 when measuring time).
+ * Table values filled from `main/hello_world_main.c` of the ESP-IDF project.
  */
 #include <stdio.h>
 #include <stdint.h>
@@ -31,6 +31,8 @@
 #define BLOCK_SIZE    (FFT_SIZE - N + 1)
 //#define PI 3.14159265358979323846
 #define FFT_LOG2 8
+#define PRINT_OUTPUT  0
+#define TOTAL_BLOCKS  (INPUT_LEN / BLOCK_SIZE + (INPUT_LEN % BLOCK_SIZE ? 1 : 0))
 
 static const int16_t B[N] = {
        -2,     -2,     -1,      1,      3,      6,      9,     11,     12,
@@ -194,6 +196,7 @@ static float h_imag[FFT_SIZE] __attribute__((section(".dram1.data")));
 typedef struct {
  float x_real[FFT_SIZE] ;
  float x_imag[FFT_SIZE] ;
+ int validSamples;
 }fft_block_t;
 
 static QueueHandle_t fft_queue;
@@ -205,6 +208,7 @@ static int32_t output[FFT_SIZE];
 static int inputCount = 0;
 int count = INPUT_LEN/BLOCK_SIZE;
 static int64_t totalBlockTimeUs = 0;
+static volatile int64_t pipelineStartUs = 0;
 
 static void  __attribute__((section(".iram1"))) radix2_fft (float real[], float imag[] ){
     // bit reversal
@@ -324,10 +328,10 @@ static void update_overlap_buffer(void)
     memcpy(overlapBuf,&inputBlock[BLOCK_SIZE - OVERLAP],OVERLAP * sizeof(int16_t));
 }
 
-static void dft_task()
-        
+// ---------------- core 0: producer (FFT of each input block) ----------------
+static void dft_task(int validSamples)
 {   
-    fft_block_t result;
+    static fft_block_t result;              // static: keeps 2 KB off the task stack
     for (int i = 0; i < OVERLAP; i++) {
         result.x_real[i]  = overlapBuf[i];
         result.x_imag[i] =0;
@@ -338,34 +342,10 @@ static void dft_task()
         result.x_imag[OVERLAP + i] =0;
     }
     radix2_fft(result.x_real, result.x_imag);
-    xQueueSend(fft_queue, &result, portMAX_DELAY);
-}
+    result.validSamples = validSamples;
+    xQueueSend(fft_queue, &result, portMAX_DELAY);   // copied into the queue
 
-static void idft_task(int validSamplesToPrint)
-{
-    fft_block_t result;
-    xQueueReceive(fft_queue, &result, portMAX_DELAY);
-    for (int k = 0; k < FFT_SIZE; k++) {
-        float h_real_k = h_real[k];
-        float h_imag_k = h_imag[k];
-        float x_real_k = result.x_real[k];
-        float x_imag_k = result.x_imag[k];
-
-        result.x_real[k] = h_real_k * x_real_k - h_imag_k * x_imag_k;
-        result.x_imag[k] = h_real_k * x_imag_k + h_imag_k * x_real_k;
-    }
-    
-
-    radix2_ifft(result.x_real, result.x_imag);
-    for (int i = 0; i < BLOCK_SIZE; i++) {
-        outputBlock[i] = (output[OVERLAP + i] );
-    }
-
-    
-    for (int i = 0; i < validSamplesToPrint; i++) {   
-     printf("%d \n", outputBlock[i]);
-    }
-        update_overlap_buffer();
+    update_overlap_buffer();                // producer owns inputBlock / overlapBuf
 }
 
 static void process_full_blocks(void)
@@ -375,8 +355,7 @@ static void process_full_blocks(void)
     for (int k = 0; k < count; k++) {
 
         memcpy(inputBlock, &input[index], BLOCK_SIZE * sizeof(int16_t));
-        dft_task();
-        idft_task(BLOCK_SIZE);
+        dft_task(BLOCK_SIZE);
 
         index += BLOCK_SIZE;
         inputCount += BLOCK_SIZE;
@@ -396,30 +375,63 @@ static void flush_last_block(void)
         for (int i = validSamples; i < BLOCK_SIZE; i++) {
             inputBlock[i] = 0;
         }
-        dft_task();
-        idft_task(validSamples);
+        dft_task(validSamples);
     }
 }
+
+static void fft_producer_task(void *arg)
+{
+    prepare_filter_fft();                   // H is ready before any block is sent
+    pipelineStartUs = esp_timer_get_time();
+    process_full_blocks();
+    flush_last_block();
+    vTaskDelete(NULL);
+}
+
+// ---------------- core 1: consumer (multiply by H + IFFT) ----------------
+static void idft_task(void)
+{
+    static fft_block_t result;
+    xQueueReceive(fft_queue, &result, portMAX_DELAY);
+    for (int k = 0; k < FFT_SIZE; k++) {
+        float h_real_k = h_real[k];
+        float h_imag_k = h_imag[k];
+        float x_real_k = result.x_real[k];
+        float x_imag_k = result.x_imag[k];
+
+        result.x_real[k] = h_real_k * x_real_k - h_imag_k * x_imag_k;
+        result.x_imag[k] = h_real_k * x_imag_k + h_imag_k * x_real_k;
+    }
+    
+
+    radix2_ifft(result.x_real, result.x_imag);
+    for (int i = 0; i < BLOCK_SIZE; i++) {
+        int32_t y = output[OVERLAP + i];    // saturate to int16
+        if (y > 32767)  y = 32767;
+        if (y < -32768) y = -32768;
+        outputBlock[i] = (int16_t)y;
+    }
+
+#if PRINT_OUTPUT
+    for (int i = 0; i < result.validSamples; i++) {   
+     printf("%d \n", outputBlock[i]);
+    }
+#endif
+}
+
 static void mul_ifft_consumer_task(void *arg)
 {
-   process_full_blocks();
-   flush_last_block();
+   for (int k = 0; k < TOTAL_BLOCKS; k++) {
+       idft_task();
+   }
+   int64_t tEnd = esp_timer_get_time();
+   totalBlockTimeUs = tEnd - pipelineStartUs;
 
    printf("Total block time us : %lld\n", (long long)totalBlockTimeUs);
    vTaskDelete(NULL);
 }
 
-static void fft_producer_task(void *arg)
-{
-    //prepare_twiddles();
-    // prepare_bitrev();
-    prepare_filter_fft();
-    vTaskDelete(NULL);
-}
-
 void app_main(void)
-   
-
 {   
     fft_queue = xQueueCreate(1, sizeof(fft_block_t));
     
@@ -431,7 +443,7 @@ void app_main(void)
      xTaskCreatePinnedToCore(
         mul_ifft_consumer_task,
         "mul_ifft_core1",
-        4096,
+        8192,
         NULL,
         5,
         NULL,
@@ -441,10 +453,10 @@ void app_main(void)
      xTaskCreatePinnedToCore(
         fft_producer_task,
         "fft_core0",
-        4096,
+        8192,
         NULL,
         5,
         NULL,
         0
     );
-    }
+}
