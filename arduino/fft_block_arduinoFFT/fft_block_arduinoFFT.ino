@@ -1,6 +1,6 @@
 /*
  * Block-based (overlap-save) FFT FIR filtering (arduinoFFT, float)
- * FFT 256, 127-sample overlap, 129 new samples per block. Copied from sketch_apr23c.
+ * FFT 256, 127-sample overlap, 129 new samples per block.
  * Measured: ESP32-WROOM 6700 us, ESP8266 213393 us
  */
 #include <Arduino.h>
