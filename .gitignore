@@ -1,0 +1,12 @@
+# Build outputs
+*.exe
+*.o
+*.out
+
+# MATLAB autosave and project metadata
+*.asv
+resources/
+*.prj
+
+# Generated / temporary
+output.txt
